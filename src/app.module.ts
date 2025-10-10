@@ -5,8 +5,13 @@ import { KeycloakModule } from './shared/keycloak/keycloak.module';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Permiso } from './entities/permission.entity';
 import { Rol } from './entities/role.entity';
+import { ConfigModule } from '@nestjs/config';
+
 @Module({
   imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+    }),
     KeycloakModule,
     TypeOrmModule.forRoot({
       type: (process.env.DB_TYPE as any) || 'postgres',
@@ -16,7 +21,9 @@ import { Rol } from './entities/role.entity';
       password: process.env.DB_PASS,
       database: process.env.DB_NAME,
       entities: [Rol, Permiso],
-      synchronize: true,
+      migrations: ['dist/migrations/*.js'], // Migraciones compiladas
+      migrationsRun: true, // Ejecutar migraciones automáticamente al iniciar
+      synchronize: false, // Desactivar para usar migraciones
     }),
   ],
   controllers: [AppController],

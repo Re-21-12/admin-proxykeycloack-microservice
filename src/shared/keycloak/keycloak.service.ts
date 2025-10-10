@@ -18,7 +18,7 @@ export class KeycloakService implements OnModuleInit {
   private realm: string;
 
   constructor(private readonly httpService: HttpService) {
-    const baseUrl = process.env.KEYCLOAK_URL || 'http://localhost:8080';
+    const baseUrl = process.env.KEYCLOAK_URL || 'http://keycloack:8080';
     const realmName = process.env.KEYCLOAK_REALM || 'master';
     this.realm = realmName;
     console.log({ baseUrl, realmName });
