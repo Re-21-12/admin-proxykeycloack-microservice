@@ -11,6 +11,8 @@ import { UpdateUserDto } from 'src/models/users/dto/update-user.dto';
 import { CreateGroupDto } from 'src/models/groups/dto/create-group.dto';
 import { CreateRoleDto } from 'src/models/roles/dto/create-role.dto';
 import { CreateUserDto } from 'src/models/users/dto/create-user.dto';
+import { ReadPermissionDto } from 'src/models/roles/dto/read-permission.dto';
+import { ReadRolDto } from 'src/models/roles/dto/read-rol.dto';
 
 @Injectable()
 export class KeycloakService implements OnModuleInit {
@@ -18,7 +20,7 @@ export class KeycloakService implements OnModuleInit {
   private realm: string;
 
   constructor(private readonly httpService: HttpService) {
-    const baseUrl = process.env.KEYCLOAK_URL || 'http://keycloack:8080';
+    const baseUrl = process.env.KEYCLOAK_URL || 'http://localhost:8080';
     const realmName = process.env.KEYCLOAK_REALM || 'master';
     this.realm = realmName;
     console.log({ baseUrl, realmName });
@@ -45,6 +47,7 @@ export class KeycloakService implements OnModuleInit {
   }
 
   // 🔹 USUARIOS
+  //#region users
   async createUser(dto: CreateUserDto): Promise<{ id?: string; username: string; email: string }> {
     await this.authAdmin();
     const user = await this.kcAdmin.users.create({
@@ -90,32 +93,41 @@ export class KeycloakService implements OnModuleInit {
     await this.kcAdmin.users.del({ id: userId, realm: this.realm });
     return { message: 'User deleted successfully' };
   }
-
+  //#endregion users
   // 🔹 ROLES
+  //#region roles
   async createRole(dto: CreateRoleDto): Promise<{ message: string }> {
     await this.authAdmin();
     await this.kcAdmin.roles.create({ realm: this.realm, name: dto.name });
     return { message: 'Role created successfully' };
   }
 
-  async getRoles(): Promise<RoleRepresentation[]> {
+  async getRoles(): Promise<ReadRolDto[]> {
     await this.authAdmin();
-    return this.kcAdmin.roles.find({ realm: this.realm });
+    return (await this.kcAdmin.roles.find({ realm: this.realm })).map(r => ({
+      Id_rol: r.id as string,
+      Nombre: r.name,
+    }));
   }
 
-  async updateRole(roleName: string, dto: UpdateRoleDto): Promise<{ message: string }> {
+  async updateRole(id: string, nombre: string): Promise<{ message: string }> {
     await this.authAdmin();
-    await this.kcAdmin.roles.updateByName({ realm: this.realm, name: roleName }, dto);
+    await this.kcAdmin.roles.updateById(
+      { realm: this.realm, id: id },
+      { name: nombre }, // Mapear dto.nombre a name
+    );
     return { message: 'Role updated successfully' };
   }
 
-  async deleteRole(roleName: string): Promise<{ message: string }> {
+  async deleteRole(id: string): Promise<{ message: string }> {
     await this.authAdmin();
-    await this.kcAdmin.roles.delByName({ realm: this.realm, name: roleName });
+    await this.kcAdmin.roles.delById({ realm: this.realm, id: id });
     return { message: 'Role deleted successfully' };
   }
+  //#endregion roles
 
   // 🔹 GRUPOS
+  //#region group
   async createGroup(dto: CreateGroupDto): Promise<{ message: string; id?: string }> {
     await this.authAdmin();
     const group = await this.kcAdmin.groups.create({
@@ -177,6 +189,7 @@ export class KeycloakService implements OnModuleInit {
     await this.kcAdmin.groups.del({ id: groupId, realm: this.realm });
     return { message: 'Group deleted successfully' };
   }
+  //#endregion group
 
   // 🔹 PERMISOS (roles finos)
   /**
@@ -209,7 +222,7 @@ export class KeycloakService implements OnModuleInit {
     return data.access_token;
   }
 
-  private async listCompositesOfRole(roleId: string): Promise<RoleRepresentation[]> {
+  private async listCompositesOfRole(roleId: string): Promise<ReadPermissionDto[]> {
     const baseUrl = process.env.KEYCLOAK_URL || 'http://localhost:8080';
     const url = `${baseUrl}/admin/realms/${this.realm}/roles-by-id/${roleId}/composites`;
     const token = await this.fetchAdminToken();
@@ -221,7 +234,14 @@ export class KeycloakService implements OnModuleInit {
     );
 
     const composites = resp.data;
-    return Array.isArray(composites) ? composites : [];
+
+    // Mapear la respuesta de Keycloak a ReadPermissionDto
+    return Array.isArray(composites)
+      ? composites.map((composite: any) => ({
+          id: composite.id || composite.name, // usar id si existe, sino name
+          name: composite.name || composite.description, // usar name si existe, sino description
+        }))
+      : [];
   }
 
   private async isComposite(parentId: string, childId: string): Promise<boolean> {
@@ -263,6 +283,33 @@ export class KeycloakService implements OnModuleInit {
     await firstValueFrom(this.httpService.post(url, [{ id: childId, name: roleName }], { headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } }));
 
     return { message: 'Permission role created and added to parent role', id: childId };
+  }
+
+  async getAllPermission(): Promise<ReadPermissionDto[]> {
+    await this.authAdmin();
+    const allRoles = await this.kcAdmin.roles.find({ realm: this.realm });
+    const compositeRoles = allRoles.filter(role => role.composite);
+    const componentRoleIds = new Set<string>();
+
+    // Obtener todos los IDs de roles que son componentes de algún composite
+    for (const compositeRole of compositeRoles) {
+      if (compositeRole.id) {
+        const components = await this.listCompositesOfRole(compositeRole.id);
+        components.forEach(component => {
+          if (component.id) {
+            componentRoleIds.add(component.id);
+          }
+        });
+      }
+    }
+
+    // Filtrar roles que son componentes y mapear a ReadPermissionDto
+    return allRoles
+      .filter(role => role.id && componentRoleIds.has(role.id))
+      .map(role => ({
+        id: role.id as string,
+        name: role.name || role.description || undefined,
+      }));
   }
 
   /**

@@ -63,6 +63,7 @@ export class KeycloakMigrationService implements OnModuleInit {
       { id: 9, name: 'Rol', keycloakName: 'Rol' },
       { id: 10, name: 'Permiso', keycloakName: 'Permiso' },
       { id: 11, name: 'Cliente', keycloakName: 'Cliente' },
+      { id: 12, name: 'Reporteria', keycloakName: 'Reporteria' },
     ];
 
     this.logger.log('📝 Migrando roles...');
@@ -200,6 +201,32 @@ export class KeycloakMigrationService implements OnModuleInit {
       { id: 76, name: 'Jugador:Consultar', roleId: 11, keycloakName: 'Jugador:Consultar' },
       { id: 77, name: 'Cuarto:Consultar', roleId: 11, keycloakName: 'Cuarto:Consultar' },
       { id: 78, name: 'Imagen:Consultar', roleId: 11, keycloakName: 'Imagen:Consultar' },
+
+      // === PERMISOS PARA ROL Reporteria (ID: 12) - Solo Consultas ===
+      { id: 79, name: 'Localidad:Consultar', roleId: 12, keycloakName: 'Localidad:Consultar' },
+      { id: 80, name: 'Equipo:Consultar', roleId: 12, keycloakName: 'Equipo:Consultar' },
+      { id: 81, name: 'Partido:Consultar', roleId: 12, keycloakName: 'Partido:Consultar' },
+      { id: 82, name: 'Jugador:Consultar', roleId: 12, keycloakName: 'Jugador:Consultar' },
+      { id: 83, name: 'Cuarto:Consultar', roleId: 12, keycloakName: 'Cuarto:Consultar' },
+      { id: 84, name: 'Imagen:Consultar', roleId: 12, keycloakName: 'Imagen:Consultar' },
+
+      { id: 85, name: 'Localidad:Reporteria', roleId: 12, keycloakName: 'Localidad:Reporteria' },
+      { id: 86, name: 'Equipo:Reporteria', roleId: 12, keycloakName: 'Equipo:Reporteria' },
+      { id: 87, name: 'Partido:Reporteria', roleId: 12, keycloakName: 'Partido:Reporteria' },
+      { id: 88, name: 'Jugador:Reporteria', roleId: 12, keycloakName: 'Jugador:Reporteria' },
+      { id: 89, name: 'Cuarto:Reporteria', roleId: 12, keycloakName: 'Cuarto:Reporteria' },
+      { id: 90, name: 'Imagen:Reporteria', roleId: 12, keycloakName: 'Imagen:Reporteria' },
+
+      { id: 91, name: 'Usuario:Reporteria', roleId: 1, keycloakName: 'Usuario:Reporteria' },
+      { id: 92, name: 'Rol:Reporteria', roleId: 1, keycloakName: 'Rol:Reporteria' },
+      { id: 93, name: 'Permiso:Reporteria', roleId: 1, keycloakName: 'Permiso:Reporteria' },
+      { id: 94, name: 'Cliente:Reporteria', roleId: 1, keycloakName: 'Cliente:Reporteria' },
+      { id: 95, name: 'Jugador:Reporteria', roleId: 1, keycloakName: 'Jugador:Reporteria' },
+      { id: 96, name: 'Partido:Reporteria', roleId: 1, keycloakName: 'Partido:Reporteria' },
+      { id: 97, name: 'Equipo:Reporteria', roleId: 1, keycloakName: 'Equipo:Reporteria' },
+      { id: 98, name: 'Localidad:Reporteria', roleId: 1, keycloakName: 'Localidad:Reporteria' },
+      { id: 99, name: 'Cuarto:Reporteria', roleId: 1, keycloakName: 'Cuarto:Reporteria' },
+      { id: 100, name: 'Imagen:Reporteria', roleId: 1, keycloakName: 'Imagen:Reporteria' },
     ];
 
     this.logger.log('🔐 Migrando permisos...');
@@ -334,6 +361,7 @@ export class KeycloakMigrationService implements OnModuleInit {
         9: 'Rol',
         10: 'Permiso',
         11: 'Cliente',
+        12: 'Reporteria',
       };
 
       const parentRoleName = roleMapping[permission.roleId] || 'Admin';
@@ -459,6 +487,7 @@ export class KeycloakMigrationService implements OnModuleInit {
             9: 'Rol',
             10: 'Permiso',
             11: 'Cliente',
+            12: 'Reporteria',
           };
 
           const parentRoleName = roleMapping[permission.Id_Rol] || 'Admin';
