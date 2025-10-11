@@ -5,14 +5,14 @@ import KeycloakAdminClient from 'keycloak-admin';
 import UserRepresentation from 'keycloak-admin/lib/defs/userRepresentation';
 import GroupRepresentation from 'keycloak-admin/lib/defs/groupRepresentation';
 import RoleRepresentation from 'keycloak-admin/lib/defs/roleRepresentation';
-import { UpdateGroupDto } from 'src/models/groups/dto/update-group.dto';
-import { UpdateRoleDto } from 'src/models/roles/dto/update-role.dto';
-import { UpdateUserDto } from 'src/models/users/dto/update-user.dto';
-import { CreateGroupDto } from 'src/models/groups/dto/create-group.dto';
-import { CreateRoleDto } from 'src/models/roles/dto/create-role.dto';
-import { CreateUserDto } from 'src/models/users/dto/create-user.dto';
-import { ReadPermissionDto } from 'src/models/roles/dto/read-permission.dto';
-import { ReadRolDto } from 'src/models/roles/dto/read-rol.dto';
+import { UpdateGroupDto } from 'src/models/groups/update-group.dto';
+import { UpdateRoleDto } from 'src/models/roles/update-role.dto';
+import { UpdateUserDto } from 'src/models/users/update-user.dto';
+import { CreateGroupDto } from 'src/models/groups/create-group.dto';
+import { CreateRoleDto } from 'src/models/roles/create-role.dto';
+import { CreateUserDto } from 'src/models/users/create-user.dto';
+import { ReadPermissionDto } from 'src/models/roles/read-permission.dto';
+import { ReadRolDto } from 'src/models/roles/read-rol.dto';
 
 @Injectable()
 export class KeycloakService implements OnModuleInit {
@@ -26,7 +26,7 @@ export class KeycloakService implements OnModuleInit {
     console.log({ baseUrl, realmName });
     this.kcAdmin = new KeycloakAdminClient({ baseUrl, realmName });
   }
-
+  
   async onModuleInit(): Promise<void> {
     // Autenticamos al iniciar el módulo
     await this.authAdmin();
@@ -349,7 +349,67 @@ export class KeycloakService implements OnModuleInit {
     await this.kcAdmin.roles.updateByName({ realm: this.realm, name: roleName }, dto);
     return { message: 'Permission role updated successfully' };
   }
+  async assignPermissionsToRoleByNames(roleName: string, permissionNames: string[]): Promise<{ message: string }> {
+    await this.authAdmin();
 
+    // Obtener el rol padre
+    const parentRole = await this.getRoleByNameOrThrow(roleName);
+
+    // Obtener todos los roles/permisos disponibles
+    const allRoles = await this.kcAdmin.roles.find({ realm: this.realm });
+
+    // Filtrar los permisos que existen por sus nombres
+    const permissionsToAssign = allRoles
+      .filter(role => role.id && role.name && permissionNames.includes(role.name))
+      .map(role => ({ id: role.id as string, name: role.name as string }));
+
+    if (permissionsToAssign.length === 0) {
+      return { message: 'No se encontraron permisos válidos para asignar' };
+    }
+
+    const baseUrl = process.env.KEYCLOAK_URL || 'http://localhost:8080';
+    const token = await this.fetchAdminToken();
+
+    try {
+      // 1. Obtener los composites actuales del rol
+      const currentComposites = await this.listCompositesOfRole(parentRole.id);
+
+      // 2. Si hay composites existentes, removerlos todos
+      if (currentComposites.length > 0) {
+        const removeUrl = `${baseUrl}/admin/realms/${this.realm}/roles-by-id/${parentRole.id}/composites`;
+        await firstValueFrom(
+          this.httpService.delete(removeUrl, {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            data: currentComposites.map(comp => ({
+              id: comp.id,
+              name: comp.name,
+            })),
+          }),
+        );
+      }
+
+      // 3. Asignar los nuevos permisos como composites
+      const addUrl = `${baseUrl}/admin/realms/${this.realm}/roles-by-id/${parentRole.id}/composites`;
+      await firstValueFrom(
+        this.httpService.post(addUrl, permissionsToAssign, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+        }),
+      );
+
+      return {
+        message: `Permisos asignados al rol ${roleName}. Se asignaron ${permissionsToAssign.length} permisos.`,
+      };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      throw new Error(`Error al asignar permisos al rol: ${errorMessage}`);
+    }
+  }
   /**
    * Elimina un permiso por nombre que debe ser composite de un rol padre.
    * Se quita la relación composite y se elimina el role hijo.
@@ -474,4 +534,126 @@ export class KeycloakService implements OnModuleInit {
     const userRoles = await this.kcAdmin.users.listRealmRoleMappings({ id: userId, realm: this.realm });
     return userRoles.some(r => r.name === permissionRoleName);
   }
+  //#region auth
+  // ...existing code...
+
+  /**
+   * Inicia sesión con credenciales de usuario y obtiene token JWT
+   */
+  async loginUser(
+    username: string,
+    password: string,
+  ): Promise<{
+    access_token: string;
+    refresh_token: string;
+    token_type: string;
+    expires_in: number;
+  }> {
+    const baseUrl = process.env.KEYCLOAK_URL || 'http://localhost:8080';
+    const tokenUrl = `${baseUrl}/realms/${this.realm}/protocol/openid-connect/token`;
+
+    const params = new URLSearchParams();
+    params.append('grant_type', 'password');
+    params.append('client_id', process.env.KEYCLOAK_CLIENT_ID || 'admin-cli');
+    params.append('username', username);
+    params.append('password', password);
+
+    try {
+      const response = await firstValueFrom(
+        this.httpService.post(tokenUrl, params.toString(), {
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        }),
+      );
+
+      return {
+        access_token: response.data.access_token,
+        refresh_token: response.data.refresh_token,
+        token_type: response.data.token_type || 'Bearer',
+        expires_in: response.data.expires_in || 3600,
+      };
+    } catch (error: any) {
+      const errorMessage = error.response?.data?.error_description || error.response?.data?.error || 'Invalid credentials';
+      throw new Error(`Login failed: ${errorMessage}`);
+    }
+  }
+
+  /**
+   * Valida un token JWT y extrae información del usuario
+   */
+  async validateToken(token: string): Promise<{
+    userId: string;
+    username: string;
+    email?: string;
+    roles: string[];
+    permissions: any;
+  }> {
+    const baseUrl = process.env.KEYCLOAK_URL || 'http://localhost:8080';
+    const introspectUrl = `${baseUrl}/realms/${this.realm}/protocol/openid-connect/token/introspect`;
+
+    const params = new URLSearchParams();
+    params.append('token', token);
+    params.append('client_id', process.env.KEYCLOAK_CLIENT_ID || 'admin-cli');
+
+    try {
+      const response = await firstValueFrom(
+        this.httpService.post(introspectUrl, params.toString(), {
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        }),
+      );
+
+      const tokenInfo = response.data;
+
+      if (!tokenInfo.active) {
+        throw new Error('Token is not active or has expired');
+      }
+
+      return {
+        userId: tokenInfo.sub,
+        username: tokenInfo.preferred_username || tokenInfo.username,
+        email: tokenInfo.email,
+        roles: tokenInfo.realm_access?.roles || [],
+        permissions: tokenInfo.resource_access || {},
+      };
+    } catch (error: any) {
+      throw new Error(`Token validation failed: ${error.message}`);
+    }
+  }
+
+  /**
+   * Refresca un token JWT usando refresh_token
+   */
+  async refreshToken(refreshToken: string): Promise<{
+    access_token: string;
+    refresh_token: string;
+    token_type: string;
+    expires_in: number;
+  }> {
+    const baseUrl = process.env.KEYCLOAK_URL || 'http://localhost:8080';
+    const tokenUrl = `${baseUrl}/realms/${this.realm}/protocol/openid-connect/token`;
+
+    const params = new URLSearchParams();
+    params.append('grant_type', 'refresh_token');
+    params.append('client_id', process.env.KEYCLOAK_CLIENT_ID || 'admin-cli');
+    params.append('refresh_token', refreshToken);
+
+    try {
+      const response = await firstValueFrom(
+        this.httpService.post(tokenUrl, params.toString(), {
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        }),
+      );
+
+      return {
+        access_token: response.data.access_token,
+        refresh_token: response.data.refresh_token,
+        token_type: response.data.token_type || 'Bearer',
+        expires_in: response.data.expires_in || 3600,
+      };
+    } catch (error: any) {
+      const errorMessage = error.response?.data?.error_description || error.response?.data?.error || 'Invalid refresh token';
+      throw new Error(`Token refresh failed: ${errorMessage}`);
+    }
+  }
+
+  //#endregion
 }

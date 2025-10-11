@@ -1,9 +1,11 @@
 import { Controller, Post, Body, Get, Param, Put, Delete } from '@nestjs/common';
-import { CreateUserDto } from 'src/models/users/dto/create-user.dto';
-import { UpdateUserDto } from 'src/models/users/dto/update-user.dto';
+import { CreateUserDto } from 'src/models/users/create-user.dto';
+import { UpdateUserDto } from 'src/models/users/update-user.dto';
 import { KeycloakService } from 'src/shared/keycloak/keycloak.service';
 
 @Controller('keycloak/users')
+// @UseGuards(KeycloakJwtGuard)
+// @ApiBearerAuth()
 export class KeycloakUsersController {
   constructor(private readonly keycloakService: KeycloakService) {}
 

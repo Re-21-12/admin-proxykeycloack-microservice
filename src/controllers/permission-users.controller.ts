@@ -1,10 +1,12 @@
 import { Controller, Post, Body, Get, Param, Delete } from '@nestjs/common';
 import { ApiTags, ApiBody } from '@nestjs/swagger';
-import { AssignPermissionsDto } from 'src/models/roles/dto/assign-permissions.dto';
+import { AssignPermissionsDto } from 'src/models/roles/assign-permissions.dto';
 import { KeycloakService } from 'src/shared/keycloak/keycloak.service';
 
 @Controller('keycloak/permissions/users')
 @ApiTags('keycloak-permissions-users')
+// @UseGuards(KeycloakJwtGuard)
+// @ApiBearerAuth()
 export class KeycloakPermissionsUsersController {
   constructor(private readonly keycloakService: KeycloakService) {}
 

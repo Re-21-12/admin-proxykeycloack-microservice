@@ -1,6 +1,6 @@
 import { Controller, Post, Body, Get, Put, Delete, Param } from '@nestjs/common';
-import { CreateGroupDto } from 'src/models/groups/dto/create-group.dto';
-import { UpdateGroupDto } from 'src/models/groups/dto/update-group.dto';
+import { CreateGroupDto } from 'src/models/groups/create-group.dto';
+import { UpdateGroupDto } from 'src/models/groups/update-group.dto';
 import { KeycloakService } from 'src/shared/keycloak/keycloak.service';
 
 @Controller('keycloak/groups')

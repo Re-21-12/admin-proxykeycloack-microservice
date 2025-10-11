@@ -5,7 +5,24 @@ declare const module: any;
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
-
+  app.enableCors({
+    origin: [
+      'http://localhost:4200',
+      'http://frontend:4200',
+      'http://157.180.19.137',
+      'http://157.180.19.137:4200',
+      'http://157.180.19.137:3000',
+      'http://157.180.19.137:8080',
+      'http://157.180.19.137:5000',
+      'http://127.0.0.1:3000',
+      'http://127.0.0.1:8080',
+      'http://127.0.0.1:4200',
+      'http://backend:5000',
+    ],
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+    // credentials: true, // Si necesitas cookies/credenciales
+  });
   // Configuración de Swagger
   const config = new DocumentBuilder()
     .setTitle('Admin Service API')

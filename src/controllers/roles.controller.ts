@@ -1,9 +1,11 @@
 import { Controller, Post, Body, Get, Put, Delete, Param } from '@nestjs/common';
-import { CreateRoleDto } from 'src/models/roles/dto/create-role.dto';
+import { CreateRoleDto } from 'src/models/roles/create-role.dto';
 import { KeycloakService } from 'src/shared/keycloak/keycloak.service';
-import { ReadRolDto } from 'src/models/roles/dto/read-rol.dto';
+import { ReadRolDto } from 'src/models/roles/read-rol.dto';
 
 @Controller('keycloak/roles')
+// @UseGuards(KeycloakJwtGuard)
+// @ApiBearerAuth()
 export class KeycloakRolesController {
   constructor(private readonly keycloakService: KeycloakService) {}
 

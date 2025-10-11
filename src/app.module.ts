@@ -13,6 +13,7 @@ import { ConfigModule } from '@nestjs/config';
       isGlobal: true,
     }),
     KeycloakModule,
+
     TypeOrmModule.forRoot({
       type: (process.env.DB_TYPE as any) || 'postgres',
       host: process.env.DB_HOST || 'postgres_keycloak',
