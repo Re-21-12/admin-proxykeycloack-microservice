@@ -26,7 +26,7 @@ export class KeycloakService implements OnModuleInit {
     console.log({ baseUrl, realmName });
     this.kcAdmin = new KeycloakAdminClient({ baseUrl, realmName });
   }
-  
+
   async onModuleInit(): Promise<void> {
     // Autenticamos al iniciar el módulo
     await this.authAdmin();
@@ -34,13 +34,31 @@ export class KeycloakService implements OnModuleInit {
 
   private async authAdmin(): Promise<void> {
     try {
+      /*       console.log('🔑 Attempting Keycloak authentication with:', {
+        baseUrl: process.env.KEYCLOAK_URL || 'http://localhost:8080',
+        realm: this.realm,
+        username: process.env.KEYCLOAK_ADMIN_USERNAME || 'admin',
+        clientId: process.env.KEYCLOAK_ADMIN_CLIENT_ID || 'admin-cli',
+      }); */
+
       await this.kcAdmin.auth({
         username: process.env.KEYCLOAK_ADMIN_USERNAME || 'admin',
         password: process.env.KEYCLOAK_ADMIN_PASSWORD || 'admin',
         grantType: 'password',
         clientId: process.env.KEYCLOAK_ADMIN_CLIENT_ID || 'admin-cli',
       });
+
+      console.log('✅ Keycloak authentication successful');
     } catch (err: unknown) {
+      console.error('❌ Keycloak authentication error details:', {
+        error: err,
+        config: {
+          baseUrl: process.env.KEYCLOAK_URL,
+          realm: this.realm,
+          username: process.env.KEYCLOAK_ADMIN_USERNAME,
+          clientId: process.env.KEYCLOAK_ADMIN_CLIENT_ID,
+        },
+      });
       const message = err instanceof Error ? err.message : String(err);
       throw new Error(`❌ Keycloak authentication failed: ${message}`);
     }
@@ -104,24 +122,57 @@ export class KeycloakService implements OnModuleInit {
 
   async getRoles(): Promise<ReadRolDto[]> {
     await this.authAdmin();
-    return (await this.kcAdmin.roles.find({ realm: this.realm })).map(r => ({
-      Id_rol: r.id as string,
+    return (await this.kcAdmin.roles.find({ realm: this.realm })).map((r, index) => ({
+      Id_rol: this.stringToNumber(r.id) || index + 1, // Convertir string a number o usar índice
       Nombre: r.name,
     }));
   }
 
-  async updateRole(id: string, nombre: string): Promise<{ message: string }> {
+  // Helper para convertir string ID a number
+  private stringToNumber(id: string | undefined): number | undefined {
+    if (!id) return undefined;
+    // Usar hash del string para generar un número consistente
+    let hash = 0;
+    for (let i = 0; i < id.length; i++) {
+      const char = id.charCodeAt(i);
+      hash = (hash << 5) - hash + char;
+      hash = hash & hash; // Convertir a 32-bit integer
+    }
+    return Math.abs(hash);
+  }
+
+  // Helper para encontrar rol por ID numérico
+  private async findRoleByNumericId(numericId: number): Promise<RoleRepresentation | null> {
+    const allRoles = await this.kcAdmin.roles.find({ realm: this.realm });
+    return allRoles.find(role => this.stringToNumber(role.id) === numericId) || null;
+  }
+
+  async updateRole(id: number, nombre: string): Promise<{ message: string }> {
     await this.authAdmin();
+
+    // Encontrar el rol por ID numérico
+    const role = await this.findRoleByNumericId(id);
+    if (!role || !role.id) {
+      throw new NotFoundException(`Role with numeric ID ${id} not found`);
+    }
+
     await this.kcAdmin.roles.updateById(
-      { realm: this.realm, id: id },
-      { name: nombre }, // Mapear dto.nombre a name
+      { realm: this.realm, id: role.id }, // Usar el ID string original de Keycloak
+      { name: nombre },
     );
     return { message: 'Role updated successfully' };
   }
 
-  async deleteRole(id: string): Promise<{ message: string }> {
+  async deleteRole(id: number): Promise<{ message: string }> {
     await this.authAdmin();
-    await this.kcAdmin.roles.delById({ realm: this.realm, id: id });
+
+    // Encontrar el rol por ID numérico
+    const role = await this.findRoleByNumericId(id);
+    if (!role || !role.id) {
+      throw new NotFoundException(`Role with numeric ID ${id} not found`);
+    }
+
+    await this.kcAdmin.roles.delById({ realm: this.realm, id: role.id }); // Usar el ID string original
     return { message: 'Role deleted successfully' };
   }
   //#endregion roles
@@ -235,61 +286,100 @@ export class KeycloakService implements OnModuleInit {
 
     const composites = resp.data;
 
-    // Mapear la respuesta de Keycloak a ReadPermissionDto
+    // Mapear a ReadPermissionDto con IDs numéricos
     return Array.isArray(composites)
-      ? composites.map((composite: any) => ({
-          id: composite.id || composite.name, // usar id si existe, sino name
-          name: composite.name || composite.description, // usar name si existe, sino description
+      ? composites.map((composite: any, index: number) => ({
+          id: this.stringToNumber(composite.id) || index + 1, // Convertir a number
+          name: composite.name || composite.description,
         }))
       : [];
   }
 
   private async isComposite(parentId: string, childId: string): Promise<boolean> {
     const composites = await this.listCompositesOfRole(parentId);
-    return composites.some((c: any) => c.id === childId);
+    const childNumericId = this.stringToNumber(childId);
+    return composites.some((c: any) => c.id === childNumericId);
   }
 
   /**
-   * Crea un rol que representará un permiso fino (p. ej. "user:create")
+   * Crea un rol que representará un permiso fino (p. ej. "Equipo:Consultar")
    * y lo añade como composite al rol padre indicado.
-   *
-   * parentRoleName: nombre del rol que actuará como padre (p. ej. "admin")
-   * roleName: nombre del permiso a crear (p. ej. "user:create")
    */
   async createPermissionRole(parentRoleName: string, roleName: string): Promise<{ message: string; id?: string }> {
     await this.authAdmin();
 
-    const parent = await this.getRoleByNameOrThrow(parentRoleName);
+    try {
+      // 1. Obtener o verificar el rol padre
+      const parent = await this.getRoleByNameOrThrow(parentRoleName);
+      if (!parent.id) {
+        throw new Error(`Parent role ${parentRoleName} has no ID`);
+      }
 
-    // buscar rol hijo por nombre (más eficiente que filtrar toda la lista)
-    const existingChild = await this.kcAdmin.roles.findOneByName({ realm: this.realm, name: roleName }).catch(() => null);
-    let childId: string | undefined = existingChild?.id;
-    if (!childId) {
-      const created = await this.kcAdmin.roles.create({ realm: this.realm, name: roleName });
-      childId = (created as any).id;
+      // 2. Crear el rol hijo (permiso) si no existe
+      let childRole = await this.kcAdmin.roles
+        .findOneByName({
+          realm: this.realm,
+          name: roleName,
+        })
+        .catch(() => null);
+
+      if (!childRole) {
+        await this.kcAdmin.roles.create({
+          realm: this.realm,
+          name: roleName,
+          description: `Permission: ${roleName}`,
+          composite: false, // Los permisos no son composite
+        });
+
+        childRole = await this.kcAdmin.roles.findOneByName({
+          realm: this.realm,
+          name: roleName,
+        });
+      }
+
+      if (!childRole?.id) {
+        throw new Error(`Failed to create or find permission role ${roleName}`);
+      }
+
+      // 3. Verificar si ya es composite del padre
+      const composites = await this.listCompositesOfRole(parent.id);
+      const isAlreadyComposite = composites.some(c => c.name === roleName);
+
+      if (isAlreadyComposite) {
+        return {
+          message: `Permission ${roleName} is already assigned to role ${parentRoleName}`,
+          id: childRole.id,
+        };
+      }
+
+      // 4. Añadir como composite usando la API REST de Keycloak
+      const baseUrl = process.env.KEYCLOAK_URL || 'http://localhost:8080';
+      const url = `${baseUrl}/admin/realms/${this.realm}/roles-by-id/${parent.id}/composites`;
+      const token = await this.fetchAdminToken();
+
+      await firstValueFrom(
+        this.httpService.post(url, [{ id: childRole.id, name: roleName }], {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+        }),
+      );
+
+      return {
+        message: `Permission role ${roleName} created and added as composite to ${parentRoleName}`,
+        id: childRole.id,
+      };
+    } catch (error) {
+      throw new Error(`Failed to create permission role: ${error.message}`);
     }
-
-    if (!childId) throw new Error('Failed to create/find child role');
-
-    // comprobar si ya es composite del padre
-    const already = await this.isComposite(parent.id, childId);
-    if (already) return { message: 'Permission role already exists and is already assigned to parent', id: childId };
-
-    // usar HttpService para añadir composite (kcAdmin.request puede no existir en algunas versiones)
-    const baseUrl = process.env.KEYCLOAK_URL || 'http://localhost:8080';
-    const url = `${baseUrl}/admin/realms/${this.realm}/roles-by-id/${parent.id}/composites`;
-    const token = await this.fetchAdminToken();
-
-    await firstValueFrom(this.httpService.post(url, [{ id: childId, name: roleName }], { headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } }));
-
-    return { message: 'Permission role created and added to parent role', id: childId };
   }
 
   async getAllPermission(): Promise<ReadPermissionDto[]> {
     await this.authAdmin();
     const allRoles = await this.kcAdmin.roles.find({ realm: this.realm });
     const compositeRoles = allRoles.filter(role => role.composite);
-    const componentRoleIds = new Set<string>();
+    const componentRoleIds = new Set<number>(); // Cambiar a Set<number>
 
     // Obtener todos los IDs de roles que son componentes de algún composite
     for (const compositeRole of compositeRoles) {
@@ -297,7 +387,7 @@ export class KeycloakService implements OnModuleInit {
         const components = await this.listCompositesOfRole(compositeRole.id);
         components.forEach(component => {
           if (component.id) {
-            componentRoleIds.add(component.id);
+            componentRoleIds.add(component.id); // Ya es number
           }
         });
       }
@@ -305,9 +395,12 @@ export class KeycloakService implements OnModuleInit {
 
     // Filtrar roles que son componentes y mapear a ReadPermissionDto
     return allRoles
-      .filter(role => role.id && componentRoleIds.has(role.id))
-      .map(role => ({
-        id: role.id as string,
+      .filter((role, index) => {
+        const numericId = this.stringToNumber(role.id) || index + 1;
+        return componentRoleIds.has(numericId);
+      })
+      .map((role, index) => ({
+        id: this.stringToNumber(role.id) || index + 1, // Convertir a number
         name: role.name || role.description || undefined,
       }));
   }
@@ -315,7 +408,7 @@ export class KeycloakService implements OnModuleInit {
   /**
    * Lista los permisos (composites) de un rol padre.
    */
-  async getPermissionRoles(parentRoleName: string): Promise<RoleRepresentation[]> {
+  async getPermissionRoles(parentRoleName: string): Promise<ReadPermissionDto[]> {
     await this.authAdmin();
     const parent = await this.getRoleByNameOrThrow(parentRoleName);
     return this.listCompositesOfRole(parent.id);
@@ -324,13 +417,13 @@ export class KeycloakService implements OnModuleInit {
   /**
    * Obtiene un permiso por nombre dentro de un rol padre.
    */
-  async getPermissionRoleByName(parentRoleName: string, roleName: string): Promise<RoleRepresentation> {
+  async getPermissionRoleByName(parentRoleName: string, roleName: string): Promise<ReadPermissionDto> {
     await this.authAdmin();
     const parent = await this.getRoleByNameOrThrow(parentRoleName);
     const composites = await this.listCompositesOfRole(parent.id);
     const found = composites.find((c: any) => c.name === roleName);
     if (!found) throw new NotFoundException(`Permission role ${roleName} not found under parent ${parentRoleName}`);
-    return found;
+    return found; // Ya es ReadPermissionDto con id numérico
   }
 
   /**
@@ -535,8 +628,6 @@ export class KeycloakService implements OnModuleInit {
     return userRoles.some(r => r.name === permissionRoleName);
   }
   //#region auth
-  // ...existing code...
-
   /**
    * Inicia sesión con credenciales de usuario y obtiene token JWT
    */
@@ -656,4 +747,26 @@ export class KeycloakService implements OnModuleInit {
   }
 
   //#endregion
+
+  /**
+   * Busca un rol por nombre y retorna null si no existe
+   */
+  async findRoleByName(roleName: string): Promise<RoleRepresentation | null> {
+    await this.authAdmin();
+    try {
+      const role = await this.kcAdmin.roles.findOneByName({ realm: this.realm, name: roleName });
+      return role || null;
+    } catch (error) {
+      console.error(`Error finding role by name: ${error.message}`);
+      return null;
+    }
+  }
+
+  /**
+   * Verifica si un rol existe
+   */
+  async roleExists(roleName: string): Promise<boolean> {
+    const role = await this.findRoleByName(roleName);
+    return role !== null;
+  }
 }

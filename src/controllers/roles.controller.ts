@@ -20,12 +20,12 @@ export class KeycloakRolesController {
   }
 
   @Put(':id')
-  async updateRole(@Param('id') id: string, @Body() nombre: string): Promise<{ message: string }> {
+  async updateRole(@Param('id') id: number, @Body() nombre: string): Promise<{ message: string }> {
     return this.keycloakService.updateRole(id, nombre);
   }
 
   @Delete(':id')
-  async deleteRole(@Param('id') id: string): Promise<{ message: string }> {
+  async deleteRole(@Param('id') id: number): Promise<{ message: string }> {
     return this.keycloakService.deleteRole(id);
   }
 }

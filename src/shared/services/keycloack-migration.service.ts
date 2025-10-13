@@ -83,6 +83,62 @@ export class KeycloakMigrationService implements OnModuleInit {
     }
   }
 
+  private async createRoleInDatabase(role: RoleData): Promise<void> {
+    const queryRunner = this.dataSource.createQueryRunner();
+
+    try {
+      // Verificar si la tabla existe
+      const tableExists = await queryRunner.hasTable('Roles');
+      if (!tableExists) {
+        await queryRunner.query(`
+          CREATE TABLE "Roles" (
+            "Id_Rol" SERIAL PRIMARY KEY,
+            "Nombre" VARCHAR NOT NULL,
+            "CreatedAt" TIMESTAMP DEFAULT NOW(),
+            "CreatedBy" INTEGER DEFAULT 0,
+            "UpdatedAt" TIMESTAMP NULL,
+            "UpdatedBy" INTEGER DEFAULT 0
+          )
+        `);
+      }
+
+      // Verificar si el rol ya existe
+      const existing = await queryRunner.query(
+        `
+        SELECT COUNT(*) as count FROM "Roles" WHERE "Id_Rol" = $1
+      `,
+        [role.id],
+      );
+
+      if (existing[0].count === '0') {
+        await queryRunner.query(
+          `
+          INSERT INTO "Roles" ("Id_Rol", "Nombre", "CreatedAt", "CreatedBy", "UpdatedAt", "UpdatedBy")
+          VALUES ($1, $2, NOW(), 0, NULL, 0)
+        `,
+          [role.id, role.name],
+        );
+      }
+    } finally {
+      await queryRunner.release();
+    }
+  }
+
+  private async createRoleInKeycloak(role: RoleData): Promise<void> {
+    try {
+      const keycloakRoleName = role.keycloakName || role.name.toLowerCase();
+      await this.keycloakService.createRole({
+        name: keycloakRoleName,
+        description: `Rol ${role.name} - Migrado desde BD`,
+      });
+    } catch (error) {
+      // Si el rol ya existe, no es un error crítico
+      if (!error.message?.includes('already exists')) {
+        throw error;
+      }
+    }
+  }
+
   private async migratePermissions(): Promise<void> {
     const permissions: PermissionData[] = [
       // === PERMISOS PARA ROL ADMIN (ID: 1) ===
@@ -246,62 +302,6 @@ export class KeycloakMigrationService implements OnModuleInit {
     }
   }
 
-  private async createRoleInDatabase(role: RoleData): Promise<void> {
-    const queryRunner = this.dataSource.createQueryRunner();
-
-    try {
-      // Verificar si la tabla existe
-      const tableExists = await queryRunner.hasTable('Roles');
-      if (!tableExists) {
-        await queryRunner.query(`
-          CREATE TABLE "Roles" (
-            "Id_Rol" SERIAL PRIMARY KEY,
-            "Nombre" VARCHAR NOT NULL,
-            "CreatedAt" TIMESTAMP DEFAULT NOW(),
-            "CreatedBy" INTEGER DEFAULT 0,
-            "UpdatedAt" TIMESTAMP NULL,
-            "UpdatedBy" INTEGER DEFAULT 0
-          )
-        `);
-      }
-
-      // Verificar si el rol ya existe
-      const existing = await queryRunner.query(
-        `
-        SELECT COUNT(*) as count FROM "Roles" WHERE "Id_Rol" = $1
-      `,
-        [role.id],
-      );
-
-      if (existing[0].count === '0') {
-        await queryRunner.query(
-          `
-          INSERT INTO "Roles" ("Id_Rol", "Nombre", "CreatedAt", "CreatedBy", "UpdatedAt", "UpdatedBy")
-          VALUES ($1, $2, NOW(), 0, NULL, 0)
-        `,
-          [role.id, role.name],
-        );
-      }
-    } finally {
-      await queryRunner.release();
-    }
-  }
-
-  private async createRoleInKeycloak(role: RoleData): Promise<void> {
-    try {
-      const keycloakRoleName = role.keycloakName || role.name.toLowerCase();
-      await this.keycloakService.createRole({
-        name: keycloakRoleName,
-        description: `Rol ${role.name} - Migrado desde BD`,
-      });
-    } catch (error) {
-      // Si el rol ya existe, no es un error crítico
-      if (!error.message?.includes('already exists')) {
-        throw error;
-      }
-    }
-  }
-
   private async createPermissionInDatabase(permission: PermissionData): Promise<void> {
     const queryRunner = this.dataSource.createQueryRunner();
 
@@ -346,7 +346,7 @@ export class KeycloakMigrationService implements OnModuleInit {
 
   private async createPermissionInKeycloak(permission: PermissionData): Promise<void> {
     try {
-      const keycloakPermissionName = permission.keycloakName || permission.name.toLowerCase();
+      const keycloakPermissionName = permission.keycloakName || permission.name;
 
       // Mapear roleId a nombre de rol para Keycloak
       const roleMapping = {
@@ -364,14 +364,37 @@ export class KeycloakMigrationService implements OnModuleInit {
         12: 'Reporteria',
       };
 
-      const parentRoleName = roleMapping[permission.roleId] || 'Admin';
+      const parentRoleName = roleMapping[permission.roleId];
 
-      await this.keycloakService.createPermissionRole(parentRoleName, keycloakPermissionName);
-    } catch (error) {
-      // Si el permiso ya existe, no es un error crítico
-      if (!error.message?.includes('already exists')) {
-        throw error;
+      if (!parentRoleName) {
+        this.logger.warn(`⚠️ No se encontró mapeo de rol para ID ${permission.roleId}`);
+        return;
       }
+
+      // 1. Verificar que el rol padre existe usando el método público
+      const parentRoleExists = await this.keycloakService.roleExists(parentRoleName);
+
+      if (!parentRoleExists) {
+        this.logger.warn(`⚠️ Rol padre ${parentRoleName} no existe, creándolo...`);
+        await this.keycloakService.createRole({
+          name: parentRoleName,
+          description: `Rol ${parentRoleName} - Creado automáticamente`,
+        });
+      }
+
+      // 2. Crear el permiso como rol composite
+      await this.keycloakService.createPermissionRole(parentRoleName, keycloakPermissionName);
+
+      this.logger.debug(`🔐 Permiso ${keycloakPermissionName} añadido como composite al rol ${parentRoleName}`);
+    } catch (error) {
+      // Si el permiso ya existe como composite, no es un error crítico
+      if (error.message?.includes('already exists') || error.message?.includes('already assigned') || error.message?.includes('already composite')) {
+        this.logger.debug(`ℹ️ Permiso ${permission.name} ya existe como composite`);
+        return;
+      }
+
+      this.logger.error(`❌ Error creando permiso ${permission.name} como composite:`, error.message);
+      throw error;
     }
   }
 

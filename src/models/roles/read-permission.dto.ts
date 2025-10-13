@@ -5,7 +5,7 @@ export class ReadPermissionDto {
   @ApiProperty({ example: 'users:read', description: 'Identificador único del permiso' })
   @IsString()
   @IsNotEmpty()
-  id: string;
+  id: number;
 
   @ApiPropertyOptional({ example: 'Permiso para leer usuarios', description: 'Descripción del permiso' })
   @IsOptional()

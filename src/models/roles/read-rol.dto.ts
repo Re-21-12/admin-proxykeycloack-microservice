@@ -5,7 +5,7 @@ export class ReadRolDto {
   @ApiProperty({ example: 'Admin', description: 'Identificador único del rol' })
   @IsString()
   @IsNotEmpty()
-  Id_rol: string;
+  Id_rol: number;
 
   @ApiPropertyOptional({ example: 'Rol de administrador', description: 'Descripción del rol' })
   @IsOptional()
