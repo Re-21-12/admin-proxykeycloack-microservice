@@ -40,9 +40,6 @@ export class KeycloakMigrationService implements OnModuleInit {
       // 2. Migrar permisos
       await this.migratePermissions();
 
-      // 3. Crear Usuario admin si no existe
-      await this.createAdminUser();
-
       this.logger.log('✅ Migraciones de Keycloak completadas');
     } catch (error) {
       this.logger.error('❌ Error durante las migraciones:', error);
@@ -395,78 +392,6 @@ export class KeycloakMigrationService implements OnModuleInit {
 
       this.logger.error(`❌ Error creando permiso ${permission.name} como composite:`, error.message);
       throw error;
-    }
-  }
-
-  private async createAdminUser(): Promise<void> {
-    try {
-      const queryRunner = this.dataSource.createQueryRunner();
-
-      // Verificar si existe la tabla Usuarios y crear Usuario admin si no existe
-      const UsuariosTableExists = await queryRunner.hasTable('Usuarios');
-      if (UsuariosTableExists) {
-        const existingAdmin = await queryRunner.query(`
-          SELECT COUNT(*) as count FROM "Usuarios" WHERE "Id_Usuario" = 1
-        `);
-
-        if (existingAdmin[0].count === '0') {
-          await queryRunner.query(`
-            INSERT INTO "Usuarios" ("Id_Usuario", "Nombre", "Contrasena", "Id_Rol")
-            VALUES (1, 'admin', '$2a$11$Q9Qw8Qw8Qw8Qw8Qw8Qw8QeQw8Qw8Qw8Qw8Qw8Qw8Qw8Qw8Qw8Qw8Q', 1)
-          `);
-          this.logger.log('✅ Usuario admin creado en base de datos');
-        } else {
-          this.logger.log('ℹ️ Usuario admin ya existe en base de datos');
-        }
-      }
-
-      // Crear Usuario admin en Keycloak si no existe
-      try {
-        await this.keycloakService.createUser({
-          username: 'admin-service',
-          email: 'admin@service.local',
-          password: 'AdminService123!',
-          firstName: 'Admin',
-          lastName: 'Service',
-          enabled: true,
-        });
-
-        this.logger.log('✅ Usuario admin creado en Keycloak');
-
-        // Asignar rol admin al Usuario
-        const users = await this.keycloakService.getUsers();
-        const adminUser = users.find(u => u.username === 'admin-service');
-
-        if (adminUser?.id) {
-          await this.keycloakService.assignPermissionRolesToUser(adminUser.id, ['Admin']);
-          this.logger.log('✅ Rol Admin asignado al usuario admin-service');
-        }
-      } catch (keycloakError: any) {
-        if (keycloakError.response?.status === 409 || keycloakError.message?.includes('already exists')) {
-          this.logger.log('ℹ️ Usuario admin ya existe en Keycloak');
-
-          // Verificar que tenga el rol asignado aunque ya exista
-          try {
-            const users = await this.keycloakService.getUsers();
-            const adminUser = users.find(u => u.username === 'admin-service');
-
-            if (adminUser?.id) {
-              await this.keycloakService.assignPermissionRolesToUser(adminUser.id, ['Admin']);
-              this.logger.log('✅ Rol Admin verificado/asignado al usuario existente');
-            }
-          } catch (assignError) {
-            this.logger.warn('⚠️ Error verificando roles del usuario admin:', assignError.message);
-          }
-        } else {
-          this.logger.error('❌ Error inesperado creando usuario admin en Keycloak:', keycloakError.message);
-          throw keycloakError;
-        }
-      }
-
-      await queryRunner.release();
-    } catch (error) {
-      this.logger.error('❌ Error general creando Usuario admin:', error.message);
-      // No lanzamos el error para no interrumpir las migraciones
     }
   }
 
